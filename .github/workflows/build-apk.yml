@@ -1,0 +1,54 @@
+name: Compilar APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Aplicar update.zip (si existe)
+        run: |
+          if [ -f update.zip ]; then
+            unzip -o update.zip -d _upd
+            if [ "$(ls -A _upd | wc -l)" = "1" ] && [ -d "_upd/$(ls _upd)" ]; then
+              cp -a _upd/*/. .
+            else
+              cp -a _upd/. .
+            fi
+            rm -rf _upd
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Compilar APK firmado
+        run: gradle assembleRelease -Pvc=${{ github.run_number }} -Pvn=1.0.${{ github.run_number }} --no-daemon
+
+      - name: Renombrar APK
+        run: cp app/build/outputs/apk/release/app-release.apk PDF-Simple-v1.0.${{ github.run_number }}.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: PDF-Simple-*.apk
+
+      - name: Publicar Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: PDF Simple v1.0.${{ github.run_number }}
+          files: PDF-Simple-*.apk
