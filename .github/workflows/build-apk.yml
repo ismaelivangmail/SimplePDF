@@ -14,17 +14,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Aplicar update.zip (si existe)
+      # Descomprime cualquier .zip de la raíz encima del proyecto (solo en el runner)
+      - name: Aplicar zips de la raíz
         run: |
-          if [ -f update.zip ]; then
-            unzip -o update.zip -d _upd
+          find . -maxdepth 1 -name '*.zip' | while read -r z; do
+            echo "Descomprimiendo $z"
+            rm -rf _upd && mkdir _upd
+            unzip -oq "$z" -d _upd
+            rm -rf _upd/__MACOSX
             if [ "$(ls -A _upd | wc -l)" = "1" ] && [ -d "_upd/$(ls _upd)" ]; then
               cp -a _upd/*/. .
             else
               cp -a _upd/. .
             fi
             rm -rf _upd
+          done
+
+      # Busca la carpeta donde está settings.gradle.kts
+      - name: Localizar proyecto
+        id: proj
+        run: |
+          F=$(find . -name settings.gradle.kts | head -n1)
+          if [ -z "$F" ]; then
+            echo "No se encontró settings.gradle.kts. Contenido del repo:"
+            ls -R | head -60
+            exit 1
           fi
+          echo "dir=$(dirname "$F")" >> "$GITHUB_OUTPUT"
+          echo "Proyecto en: $(dirname "$F")"
 
       - uses: actions/setup-java@v4
         with:
@@ -36,10 +53,20 @@ jobs:
           gradle-version: 8.7
 
       - name: Compilar APK firmado
+        working-directory: ${{ steps.proj.outputs.dir }}
         run: gradle assembleRelease -Pvc=${{ github.run_number }} -Pvn=1.0.${{ github.run_number }} --no-daemon
 
-      - name: Renombrar APK
-        run: cp app/build/outputs/apk/release/app-release.apk PDF-Simple-v1.0.${{ github.run_number }}.apk
+      # Busca el APK donde sea que haya quedado
+      - name: Localizar APK
+        run: |
+          APK=$(find . -path '*outputs/apk/release/*.apk' | head -n1)
+          if [ -z "$APK" ]; then
+            echo "No se generó ningún APK. APKs encontrados:"
+            find . -name '*.apk'
+            exit 1
+          fi
+          echo "APK: $APK"
+          cp "$APK" "$GITHUB_WORKSPACE/PDF-Simple-v1.0.${{ github.run_number }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
