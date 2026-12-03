@@ -32,6 +32,11 @@ jobs:
       # que apuntar a él con ANDROID_HOME (arriba).
       - name: Instalar Gradle
         uses: gradle/actions/setup-gradle@v3
+        with:
+          # AGP 8.5.2 necesita Gradle 8.7. Sin fijarlo, se instala
+          # el Gradle más nuevo (9.x), que rompe kapt/Kotlin 1.9
+          # con "Could not create task ':app:kaptDebugKotlin'".
+          gradle-version: "8.7"
 
       - name: Aceptar licencias e instalar plataforma 34
         run: |
