@@ -10,6 +10,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # En ubuntu-latest el Android SDK ya viene preinstalado aquí.
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
       - name: Descargar el código
@@ -21,11 +25,18 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Instalar Android SDK
-        uses: android-actions/setup-android@v3
-
+      # NO usar android-actions/setup-android@v3: esa action falla
+      # con "Failed to find package 'tools'" y "sdkmanager failed
+      # with exit code 1", porque intenta instalar el paquete
+      # obsoleto 'tools'. El SDK ya está en el runner, solo hay
+      # que apuntar a él con ANDROID_HOME (arriba).
       - name: Instalar Gradle
         uses: gradle/actions/setup-gradle@v3
+
+      - name: Aceptar licencias e instalar plataforma 34
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" || true
 
       - name: Detectar y descomprimir cualquier ZIP
         id: unzip
@@ -44,4 +55,35 @@ jobs:
           rm -rf extraido
           mkdir -p extraido
           unzip -o "$ZIP" -d extraido
-          # El proyecto puede quedar en
+          # El proyecto puede quedar en extraido/SimplePDF, en
+          # extraido/<cualquier-carpeta> o directo en extraido/.
+          if [ -f "extraido/app/build.gradle.kts" ]; then
+            echo "BUILD_DIR=extraido" >> "$GITHUB_ENV"
+          else
+            SUB=$(find extraido -maxdepth 4 -name "build.gradle.kts" -path "*/app/build.gradle.kts" | head -n 1 | xargs -r dirname | xargs -r dirname)
+            if [ -n "$SUB" ]; then
+              echo "BUILD_DIR=$SUB" >> "$GITHUB_ENV"
+            else
+              echo "BUILD_DIR=extraido" >> "$GITHUB_ENV"
+            fi
+          fi
+          echo "BUILD_DIR=$(grep BUILD_DIR "$GITHUB_ENV" | cut -d= -f2-)"
+
+      - name: Dar permiso a gradlew (si existe)
+        run: chmod +x "${{ env.BUILD_DIR }}/gradlew" || true
+
+      - name: Compilar APK debug
+        working-directory: ${{ env.BUILD_DIR }}
+        run: |
+          if [ -f ./gradlew ]; then
+            ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
+
+      - name: Subir el APK generado
+        uses: actions/upload-artifact@v4
+        with:
+          name: simplepdf-debug
+          path: ${{ env.BUILD_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
