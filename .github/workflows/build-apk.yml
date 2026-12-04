@@ -13,8 +13,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      # Busca la carpeta donde está settings.gradle.kts
+      # Descomprime SOLO el .zip más reciente de la raíz (cualquier nombre)
+      - name: Aplicar el zip más reciente
+        run: |
+          Z=$(for f in *.zip; do
+                [ -f "$f" ] && echo "$(git log -1 --format=%ct -- "$f") $f"
+              done | sort -n | tail -n1 | cut -d' ' -f2-)
+          if [ -n "$Z" ]; then
+            echo "Descomprimiendo: $Z"
+            rm -rf _upd && mkdir _upd
+            unzip -oq "$Z" -d _upd
+            rm -rf _upd/__MACOSX
+            if [ "$(ls -A _upd | wc -l)" = "1" ] && [ -d "_upd/$(ls _upd)" ]; then
+              cp -a _upd/*/. .
+            else
+              cp -a _upd/. .
+            fi
+            rm -rf _upd
+          else
+            echo "No hay zip en la raíz; se compila lo que hay en el repo."
+          fi
+
       - name: Localizar proyecto
         id: proj
         run: |
@@ -38,9 +60,8 @@ jobs:
 
       - name: Compilar APK firmado
         working-directory: ${{ steps.proj.outputs.dir }}
-        run: gradle assembleRelease -Pvc=${{ github.run_number }} -Pvn=1.0.${{ github.run_number }} --no-daemon
+        run: gradle assembleRelease -Pvc=${{ github.run_number }} -Pvn=1.0.${{ github.run_number }} -Prepo=${{ github.repository }} --no-daemon
 
-      # Busca el APK donde sea que haya quedado
       - name: Localizar APK
         run: |
           APK=$(find . -path '*outputs/apk/release/*.apk' | head -n1)
