@@ -49,6 +49,18 @@ jobs:
           echo "dir=$(dirname "$F")" >> "$GITHUB_OUTPUT"
           echo "Proyecto en: $(dirname "$F")"
 
+      - name: Preparar clave de firma (Secrets)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "Faltan los secrets KEYSTORE_BASE64 y/o KEYSTORE_PASSWORD."
+            echo "Settings > Secrets and variables > Actions > New repository secret"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "${{ steps.proj.outputs.dir }}/app/release.keystore"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -60,6 +72,8 @@ jobs:
 
       - name: Compilar APK firmado
         working-directory: ${{ steps.proj.outputs.dir }}
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: gradle assembleRelease -Pvc=${{ github.run_number }} -Pvn=1.0.${{ github.run_number }} -Prepo=${{ github.repository }} --no-daemon
 
       - name: Localizar APK
