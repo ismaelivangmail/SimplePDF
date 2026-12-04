@@ -1,94 +1,65 @@
-name: Generar APK
+name: Compilar APK
 
-# Se ejecuta cada vez que subes cambios a la rama principal,
-# y también se puede lanzar a mano desde Actions > Run workflow.
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      # En ubuntu-latest el Android SDK ya viene preinstalado aquí.
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-
     steps:
-      - name: Descargar el código
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Instalar Java 17
-        uses: actions/setup-java@v4
+      # Busca la carpeta donde está settings.gradle.kts
+      - name: Localizar proyecto
+        id: proj
+        run: |
+          F=$(find . -name settings.gradle.kts | head -n1)
+          if [ -z "$F" ]; then
+            echo "No se encontró settings.gradle.kts. Contenido del repo:"
+            ls -R | head -60
+            exit 1
+          fi
+          echo "dir=$(dirname "$F")" >> "$GITHUB_OUTPUT"
+          echo "Proyecto en: $(dirname "$F")"
+
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: 17
 
-      # NO usar android-actions/setup-android@v3: esa action falla
-      # con "Failed to find package 'tools'" y "sdkmanager failed
-      # with exit code 1", porque intenta instalar el paquete
-      # obsoleto 'tools'. El SDK ya está en el runner, solo hay
-      # que apuntar a él con ANDROID_HOME (arriba).
-      - name: Instalar Gradle
-        uses: gradle/actions/setup-gradle@v3
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          # AGP 8.5.2 necesita Gradle 8.7. Sin fijarlo, se instala
-          # el Gradle más nuevo (9.x), que rompe kapt/Kotlin 1.9
-          # con "Could not create task ':app:kaptDebugKotlin'".
-          gradle-version: "8.7"
+          gradle-version: 8.7
 
-      - name: Aceptar licencias e instalar plataforma 34
+      - name: Compilar APK firmado
+        working-directory: ${{ steps.proj.outputs.dir }}
+        run: gradle assembleRelease -Pvc=${{ github.run_number }} -Pvn=1.0.${{ github.run_number }} --no-daemon
+
+      # Busca el APK donde sea que haya quedado
+      - name: Localizar APK
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" || true
-
-      - name: Detectar y descomprimir cualquier ZIP
-        id: unzip
-        run: |
-          # Busca CUALQUIER archivo .zip en el repo (raíz o un nivel abajo).
-          # Si subiste SimplePDF.zip (o cualquier otro .zip con el proyecto),
-          # lo descomprime. Si ya subiste el proyecto descomprimido,
-          # no hace nada y compila directamente en la raíz.
-          ZIP=$(find . -maxdepth 2 -name "*.zip" -not -path "./.git/*" | head -n 1)
-          if [ -z "$ZIP" ]; then
-            echo "No hay ZIP, se compila el proyecto de la raíz."
-            echo "BUILD_DIR=." >> "$GITHUB_ENV"
-            exit 0
+          APK=$(find . -path '*outputs/apk/release/*.apk' | head -n1)
+          if [ -z "$APK" ]; then
+            echo "No se generó ningún APK. APKs encontrados:"
+            find . -name '*.apk'
+            exit 1
           fi
-          echo "ZIP detectado: $ZIP"
-          rm -rf extraido
-          mkdir -p extraido
-          unzip -o "$ZIP" -d extraido
-          # El proyecto puede quedar en extraido/SimplePDF, en
-          # extraido/<cualquier-carpeta> o directo en extraido/.
-          if [ -f "extraido/app/build.gradle.kts" ]; then
-            echo "BUILD_DIR=extraido" >> "$GITHUB_ENV"
-          else
-            SUB=$(find extraido -maxdepth 4 -name "build.gradle.kts" -path "*/app/build.gradle.kts" | head -n 1 | xargs -r dirname | xargs -r dirname)
-            if [ -n "$SUB" ]; then
-              echo "BUILD_DIR=$SUB" >> "$GITHUB_ENV"
-            else
-              echo "BUILD_DIR=extraido" >> "$GITHUB_ENV"
-            fi
-          fi
-          echo "BUILD_DIR=$(grep BUILD_DIR "$GITHUB_ENV" | cut -d= -f2-)"
+          echo "APK: $APK"
+          cp "$APK" "$GITHUB_WORKSPACE/PDF-Simple-v1.0.${{ github.run_number }}.apk"
 
-      - name: Dar permiso a gradlew (si existe)
-        run: chmod +x "${{ env.BUILD_DIR }}/gradlew" || true
-
-      - name: Compilar APK debug
-        working-directory: ${{ env.BUILD_DIR }}
-        run: |
-          if [ -f ./gradlew ]; then
-            ./gradlew assembleDebug --stacktrace
-          else
-            gradle assembleDebug --stacktrace
-          fi
-
-      - name: Subir el APK generado
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: simplepdf-debug
-          path: ${{ env.BUILD_DIR }}/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          name: apk
+          path: PDF-Simple-*.apk
+
+      - name: Publicar Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: PDF Simple v1.0.${{ github.run_number }}
+          files: PDF-Simple-*.apk
